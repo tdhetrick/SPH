@@ -103,6 +103,10 @@ int start_renderer()
     MPI_Comm_size(MPI_COMM_WORLD, &num_procs);
     num_compute_procs = num_procs - 1;
     num_compute_procs_active = num_compute_procs;
+    if (num_compute_procs < 1) {
+        fprintf(stderr, "Renderer requires at least one compute rank.\n");
+        return 1;
+    }
 
     // Allocate array of paramaters
     // So we can use MPI_Gather instead of MPI_Gatherv
@@ -196,7 +200,6 @@ int start_renderer()
     MPI_Bcast(colors_by_rank, 3*render_state.num_compute_procs, MPI_FLOAT, 0, MPI_COMM_WORLD);
     //#endif
 
-    int num_coords_rank;
     int current_rank, num_parts;
     float mover_gl_dims[2];
 
@@ -275,19 +278,49 @@ int start_renderer()
             // Retrieve all particle coordinates (x,y)
   	    // Potentially probe is expensive? Could just allocated num_compute_procs*num_particles_global and async recv
 	    // OR do synchronous recv...very likely that synchronous receive is as fast as anything else
-	    coords_recvd = 0;
-	    for(i=0; i<render_state.num_compute_procs; i++) {
-	        // Wait until message is ready from any proc
-                MPI_Probe(MPI_ANY_SOURCE, 17, MPI_COMM_WORLD, &status);
-	        // Retrieve probed values
-                src = status.MPI_SOURCE;
-                particle_coordinate_ranks[i] = src-1;
-	        MPI_Get_count(&status, MPI_SHORT, &particle_coordinate_counts[src-1]); // src-1 to account for render node
-	        // Start async recv using probed values
-	        MPI_Irecv(particle_coords + coords_recvd, particle_coordinate_counts[src-1], MPI_SHORT, src, 17, MPI_COMM_WORLD, &coord_reqs[src-1]);
-                // Update total number of floats recvd
-                coords_recvd += particle_coordinate_counts[src-1];
-	    }
+            coords_recvd = 0;
+            for(i=0; i<render_state.num_compute_procs; i++) {
+                // Probe each expected compute source once to avoid duplicate MPI_ANY_SOURCE matches.
+                src = i + 1; // world rank of compute proc i
+                MPI_Probe(src, 17, MPI_COMM_WORLD, &status);
+                particle_coordinate_ranks[i] = i;
+                MPI_Get_count(&status, MPI_SHORT, &particle_coordinate_counts[i]);
+                coords_recvd += particle_coordinate_counts[i];
+            }
+
+            // Particle count can increase at runtime; keep receive/render buffers large enough.
+            if (coords_recvd > 2 * max_particles) {
+                int required_particles = (coords_recvd + 1) / 2;
+                int grown_particles = max_particles;
+                while (grown_particles < required_particles) {
+                    grown_particles *= 2;
+                }
+                short *new_particle_coords = realloc(particle_coords, 2 * grown_particles * sizeof(short));
+                float *new_points = realloc(points, point_size * grown_particles);
+                if (!new_particle_coords || !new_points) {
+                    fprintf(stderr, "Failed to grow render buffers for %d particles\n", required_particles);
+                    free(new_particle_coords);
+                    free(new_points);
+                    return 1;
+                }
+                particle_coords = new_particle_coords;
+                points = new_points;
+                max_particles = grown_particles;
+            }
+
+            for (i = 0; i < num_compute_procs; i++)
+                coord_reqs[i] = MPI_REQUEST_NULL;
+
+            int recv_offset = 0;
+            for(i=0; i<render_state.num_compute_procs; i++) {
+                src = i + 1; // world rank of compute proc i
+                int recv_error = MPI_Irecv(particle_coords + recv_offset, particle_coordinate_counts[i], MPI_SHORT, src, 17, MPI_COMM_WORLD, &coord_reqs[i]);
+                if (recv_error != MPI_SUCCESS) {
+                    fprintf(stderr, "MPI_Irecv failed for source %d with count %d\n", src, particle_coordinate_counts[i]);
+                    return 1;
+                }
+                recv_offset += particle_coordinate_counts[i];
+            }
 
         // Ensure a balanced partition
         // We pass in number of coordinates instead of particle counts    

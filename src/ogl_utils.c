@@ -54,12 +54,29 @@ void compile_shader(GLuint shader, const char *file_name)
     //fprintf(stderr, "Looking for shader %s on node %d\n", file_name, rank);
     if(!fh) {
         printf("Error: Failed to open shader\n");
+        return;
     }
     struct stat statbuf;
-    stat(file_name, &statbuf);
+    if (stat(file_name, &statbuf) != 0) {
+        printf("Error: Failed to stat shader\n");
+        fclose(fh);
+        return;
+    }
     char *shader_source = (char *) malloc(statbuf.st_size + 1);
-    fread(shader_source, statbuf.st_size, 1, fh);
+    if (!shader_source) {
+        printf("Error: Failed to allocate shader source buffer\n");
+        fclose(fh);
+        return;
+    }
+    size_t bytes_read = fread(shader_source, 1, statbuf.st_size, fh);
+    if (bytes_read != (size_t) statbuf.st_size) {
+        printf("Error: Failed to read shader source\n");
+        free(shader_source);
+        fclose(fh);
+        return;
+    }
     shader_source[statbuf.st_size] = '\0';
+    fclose(fh);
 
     // Compile shader
     const GLchar *gl_shader_source = shader_source;

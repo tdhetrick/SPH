@@ -138,12 +138,12 @@ void create_background_texture(background_t *state)
     #ifdef RASPI
     error = lodepng_decode32_file(&image, &width, &height, "SPH/images/OakRidgeLeaf.png");
     #else
-    error = lodepng_decode32_file(&image, &width, &height, "images/OakRidgeLeaf.png");
+    error = lodepng_decode32_file(&image, &width, &height, "images/Charlotte.png");
     #endif
     if(error) printf("error %u: %s\n", error, lodepng_error_text(error));
 
-    state->background_width = state->screen_width/3.2;
-    state->background_height = state->screen_height/1.5;
+    state->background_width = state->screen_width/2.0;
+    state->background_height = state->screen_height/2.0;
 
     printf("Background image loaded: %d x %d pixels\n", width, height);
 

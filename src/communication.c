@@ -319,74 +319,107 @@ void transferOOBParticles(fluid_particle **fluid_particle_pointers, fluid_partic
                 fluid_particles_from_right, num_from_right, Particletype, proc_to_right, tag,  MPI_COMM_COMPUTE, &status);
 
    
-    if ((params->number_fluid_particles_local + net_change) > params->max_fluid_particle_index){
-        params->max_fluid_particle_index = params->number_fluid_particles_local + net_change;
-    }
+    int total_recv = num_from_left + num_from_right;
+    //int total_sent = num_moving_left + num_moving_right;
 
-    int max_index = params->number_fluid_particles_local;
+
+    //int *indicies_recv = malloc(total_recv*sizeof(int));
+    // Go through vacancies, starting at end, to create receive indicies
+    // Go through reverse so it's easy to set update vacancies below
+    // for (i=0; i<out_of_bounds->number_vacancies && i<total_recv; i++) {
+        
+    //     index = out_of_bounds->number_vacancies-1-i;
+    //     indicies_recv[i] = out_of_bounds->vacant_indicies[index];
+    // }
     
+    // int oob_pointer_index;
+    // int oob_global_index;
+    // for (i=0; i<num_moving_left; i++) {
+    //     // Index of particle pointer that has left
+    //     oob_pointer_index = out_of_bounds->oob_pointer_indicies_left[i];
+    //     // Index of particle that has left
+    //     oob_global_index = (int) (fluid_particle_pointers[oob_pointer_index] - fluid_particles);
+    //  }
+    // int replaced = i;
+    // int remaining = total_recv - replaced;
+    // for (i=0; i<remaining; i++) {
+        
+    //     indicies_recv[replaced+i] = params->max_fluid_particle_index + 1 + i;
+    // }
+
+
+
+    int max_pointer_index = params->number_fluid_particles_local - 1;
+    int max_fluid_index_used = params->max_fluid_particle_index;
+    int fp_index = 0;  //particle index
+    int p_index = 0; //pointer index
     // Reintegrate received particles from left 
     for (i = 0; i < num_from_left; i++) {
-        int t_index;
+ 
         if (i < num_moving_left) {
-           // printf("V");
-            t_index = out_of_bounds->oob_pointer_indicies_left[i];
+            printf("rank V %d \n",rank);
+            p_index = out_of_bounds->oob_pointer_indicies_left[i]; //get and set the pointer aray index from the oob pointer index        
+            fp_index = (int) (fluid_particle_pointers[p_index] - fluid_particles); //get the index for the particle array
         } else { // Handle excess 
             printf("rank M %d \n",rank);
-            max_index++;
-            t_index = max_index;
+            max_pointer_index++; // new top index of pointer array
+            max_fluid_index_used++; // allocate a new fluid particle storage slot
+            fp_index = max_fluid_index_used;
+            p_index = max_pointer_index;
+            
         }
-        //printf("from left index %d \n",t_index);
-
-        fluid_particles[t_index] = fluid_particles_from_left[i];
-        fluid_particle_pointers[t_index] = &fluid_particles[t_index];
-        //fluid_particle_pointers[t_index] = &fluid_particles_from_left[i];
+        fluid_particles[fp_index] = fluid_particles_from_left[i];
+        fluid_particle_pointers[p_index] = &fluid_particles[fp_index]; //we need a new location and   
+        
     }
 
     //printf("*************\n");
 
     // Reintegrate received particles from right 
     for (i = 0; i < num_from_right; i++) {
-        int t_index;
+        
         if (i < num_moving_right) {
-            //printf("V");
-            t_index = out_of_bounds->oob_pointer_indicies_right[i];
+            printf("rank V %d \n",rank);
+            p_index = out_of_bounds->oob_pointer_indicies_right[i];
+            fp_index = (int) (fluid_particle_pointers[p_index] - fluid_particles); //get the index for the particle array
+
         } else { // Handle excess 
             printf("rank M %d \n",rank);
-            max_index++;
-            t_index = max_index;
+            max_pointer_index++; // new top index of pointer array
+            max_fluid_index_used++; // allocate a new fluid particle storage slot
+            fp_index = max_fluid_index_used;
+            p_index = max_pointer_index;
         }
-        //printf("from right index %d \n",t_index);
-        fluid_particles[t_index] = fluid_particles_from_right[i];
-        fluid_particle_pointers[t_index] = &fluid_particles[t_index];
-        //fluid_particle_pointers[t_index] = &fluid_particles_from_right[i];
+
+        fluid_particles[fp_index] = fluid_particles_from_right[i]; //put the particle in there
+        fluid_particle_pointers[p_index] = &fluid_particles[fp_index]; // get that memory location and assign pointer index
+        
     }
 
-   // printf("*************\n");
-
-    // Update the max index
-    params->max_fluid_particle_index = max_index;
+    // Keep track of the highest storage index in use so halo exchange does not overwrite migrated particles.
+    params->max_fluid_particle_index = max_fluid_index_used;
 
     printf("rank %d OOB: sent left %d, right: %d recv left:%d, right: %d \n", rank, num_moving_left, num_moving_right, num_from_left, num_from_right);
  
     //int max_fluid_pointers = params->number_fluid_particles_local;
     // for(i=0; i<remaining; i++)
 
+    // set to null unused left vacant
     for (i = num_from_left; i < num_moving_left; i++) {
         index = out_of_bounds->oob_pointer_indicies_left[i];
         fluid_particle_pointers[index] = NULL;
-        //printf("nullL\n");
+        printf("nullL\n");
     }
 
-
+    // set to unused right vacant
     for (i = num_from_right; i < num_moving_right; i++) {
         index = out_of_bounds->oob_pointer_indicies_right[i];
         fluid_particle_pointers[index] = NULL;
-        //printf("nullR\n");
+        printf("nullR\n");
     }
 
     int num_particles = 0;
-    for (i=0; i<params->max_fluid_particle_index; i++) {
+    for (i=0; i<=max_pointer_index; i++) {
         p = fluid_particle_pointers[i];
         if (p != NULL) {
             fluid_particle_pointers[num_particles] = p;
@@ -397,10 +430,10 @@ void transferOOBParticles(fluid_particle **fluid_particle_pointers, fluid_partic
         }
     }
 
-    params->number_fluid_particles_local += net_change;
+    params->number_fluid_particles_local = num_particles;
 
     // Need to add rank to debug_print
-    printf("num local: %d \n", num_particles);
+    printf("rank %d num local: %d \n", rank, num_particles);
 
 
 
@@ -409,4 +442,3 @@ void transferOOBParticles(fluid_particle **fluid_particle_pointers, fluid_partic
     free(fluid_particles_to_right );
     free(fluid_particles_to_left );
 }
-

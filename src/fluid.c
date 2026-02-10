@@ -26,6 +26,7 @@ THE SOFTWARE.
 #include <stdlib.h>
 #include <math.h>
 #include <limits.h>
+#include <string.h>
 
 #include "mpi.h"
 #include "hash.h"
@@ -45,14 +46,31 @@ THE SOFTWARE.
 
 int main(int argc, char *argv[])
 {
-    int return_value;
+    int return_value = 0;
 
     // Initialize MPI
     MPI_Init(&argc, &argv);
-    int rank;
+    int rank, world_size;
 
     // Rank in world space
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &world_size);
+
+    if (world_size < 2) {
+        const char *pmi_rank = getenv("PMI_RANK");
+        const char *pmi_size = getenv("PMI_SIZE");
+        int launcher_rank_zero = (pmi_rank == NULL) || (strcmp(pmi_rank, "0") == 0);
+        if (launcher_rank_zero) {
+            fprintf(stderr, "TinySPH requires at least 2 MPI ranks (1 render + 1 compute).\n");
+            fprintf(stderr, "Example: mpirun -np 2 ./bin/sph.out\n");
+            if (pmi_size != NULL && strcmp(pmi_size, "1") != 0) {
+                fprintf(stderr, "Detected PMI_SIZE=%s but MPI_COMM_WORLD size=%d.\n", pmi_size, world_size);
+                fprintf(stderr, "Your MPI runtime appears misconfigured on this machine.\n");
+            }
+        }
+        MPI_Finalize();
+        return 1;
+    }
 
     create_communicators();
 
@@ -278,12 +296,17 @@ void start_simulation()
 
    
     //int goal_local_particles = (params.number_fluid_particles_global/nprocs) * scale_factor;
-    int goal_local_particles = 30;
+    int goal_local_particles = 600;
     int particles_local_max = (params.number_fluid_particles_global/nprocs) * .95f;
 
-    params.number_fluid_particles_local = goal_local_particles;
-    
-    params.max_fluid_particle_index = goal_local_particles - 1;
+    // Do not force local particle count above what this rank actually initialized.
+    // For higher rank counts, some partitions start with fewer than 600 particles.
+    if (params.number_fluid_particles_local > goal_local_particles) {
+        params.number_fluid_particles_local = goal_local_particles;
+        params.max_fluid_particle_index = goal_local_particles - 1;
+    } else {
+        params.max_fluid_particle_index = params.number_fluid_particles_local - 1;
+    }
 
     printf(" Main Sim Loop start for node at:%d with fp:%d gs: %f \n" , rank, params.number_fluid_particles_local, neighbor_grid.spacing);
 
@@ -885,7 +908,9 @@ void add_points(fluid_particle **fluid_particle_pointers, fluid_particle *fluid_
             for(int i=0; i<params->tunable_params.count_change; i++)
             {
                 
-                fluid_index = params->max_fluid_particle_index + i ;
+                // max_fluid_particle_index points at the last used slot,
+                // so new particles must start at the next slot.
+                fluid_index = params->max_fluid_particle_index + 1 + i;
                 
                 pointer_index = last_fp + i ;
 
@@ -894,8 +919,10 @@ void add_points(fluid_particle **fluid_particle_pointers, fluid_particle *fluid_
                 n->x = params->tunable_params.node_start_x + ((params->tunable_params.node_end_x - params->tunable_params.node_start_x)  / 2);
                 n->y = boundary_global->max_y / 2;
 
-                n->x_prev  = 0;
-                n->y_prev = 0;
+                // Seed previous position to current position so newly added
+                // particles do not get an artificial velocity spike.
+                n->x_prev = n->x;
+                n->y_prev = n->y;
                 n->v_x = 0.0f;
                 n->v_y = 0.0f;
                 n->a_x = i/100;

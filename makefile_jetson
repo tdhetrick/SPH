@@ -1,6 +1,6 @@
 all:
 	mkdir -p bin
-	make -C src/
+	+$(MAKE) -C src/
 clean:
 	rm -f ./sph.out
 	rm -f ./*.o

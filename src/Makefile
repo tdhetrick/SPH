@@ -17,6 +17,8 @@ $(TARGET): $(OBJECTS) Makefile
 %.o: %.c
 	$(CC) $(CINCLUDES) $(CFLAGS) -c $< -o $@
 
+lodepng.o: lodepng.c
+	$(CC) $(CINCLUDES) $(CFLAGS) -Wno-stringop-overflow -c $< -o $@
+
 clean:
 	rm -f $(OBJECTS) $(TARGET)
-
